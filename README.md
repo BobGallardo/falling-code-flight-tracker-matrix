@@ -1,96 +1,361 @@
 # Falling Code Flight Tracker
 
-Falling Matrix-style code on HUB75 LED panels that switches to flight details when a plane passes almost directly over your home.
+Falling Matrix-style code on HUB75 LED panels that switches to flight details when a plane passes almost directly over your home, then goes back to the code once it has passed.
 
-It builds on [FallingCodeSim](https://github.com/BobGallardo/FallingCodeSim) and reads live aircraft data from an ADS-B receiver on your network, such as [ADS-B Ultrafeeder](https://github.com/BobGallardo/unraid-adsb-ultrafeeder) on Unraid or any readsb / tar1090 feed. The Pi needs no radio and no buttons: it watches the feed and switches by itself.
+It builds on [FallingCodeSim](https://github.com/BobGallardo/FallingCodeSim) and reads live aircraft data from an ADS-B receiver on your network, such as [ADS-B Ultrafeeder](https://github.com/BobGallardo/unraid-adsb-ultrafeeder) on Unraid or any readsb / tar1090 feed. The Raspberry Pi needs no radio, keyboard or buttons: it watches the feed and switches by itself.
+
+## Contents
+
+- [How it works](#how-it-works)
+- [What the plane screen shows](#what-the-plane-screen-shows)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Options](#options)
+- [Examples](#examples)
+- [Run at boot with systemd](#run-at-boot-with-systemd)
+- [Everyday commands](#everyday-commands)
+- [Updating](#updating)
+- [Testing without the panels](#testing-without-the-panels)
+- [Troubleshooting](#troubleshooting)
+- [Project layout](#project-layout)
+- [Privacy](#privacy)
+- [Credits and license](#credits-and-license)
 
 ## How it works
 
-- The falling code runs normally.
-- Every few seconds the program reads `aircraft.json` from your feed. By default it uses each plane's distance from the receiver's antenna, so the receiver needs its location set (Ultrafeeder's `READSB_LAT` / `READSB_LON`). To measure from somewhere else, such as your home when the antenna is elsewhere, pass `--home-lat` and `--home-lon`.
-- When an airborne plane comes within `--radius` miles (default 2), the display shows its callsign, altitude (with ^ climbing / v descending), speed, heading and distance and direction from the antenna. Aircraft type and registration appear when the feed includes them.
-- With several planes overhead, it cycles through them, nearest first.
-- Once no plane is inside the radius, it goes back to the falling code. It stays on the plane screen at least `--min-plane-time` seconds so the display doesn't flicker.
-- If the feed can't be reached, the falling code keeps running and the error is logged.
+1. The falling code runs across every panel.
+2. A background thread reads `aircraft.json` from your ADS-B feed every 2 seconds (`--poll-interval`), so the animation never stutters.
+3. Only airborne planes with a position from the last 15 seconds count. A plane is **overhead** when it's within `--radius` miles (default 2) and, if you set `--max-altitude`, at or below that altitude.
+4. Distance is measured from the receiver's antenna, using the `r_dst` value the feed reports when the receiver's location is set. If you pass `--home-lat` and `--home-lon`, distance and direction are measured from your home instead, which is useful when the antenna isn't at the same spot.
+5. When a plane is overhead, the display switches to its details. The falling code keeps running dimly behind the text (`--rain-brightness`).
+6. With several planes overhead, it cycles through them every 6 seconds (`--plane-cycle`). Each plane keeps its place in the rotation, and new planes join the end without interrupting the one on screen.
+7. A plane stays on screen at least 10 seconds (`--min-plane-time`), so one that just clips the radius doesn't flicker. Once no plane has been overhead for 5 seconds, the display goes back to the falling code.
+8. If the feed can't be reached, the falling code keeps running and the error is logged. Planes are cleared after 30 seconds without data.
 
-## Usage
+## What the plane screen shows
 
-    sudo ./falling-code-tracker [options]
+On a display at least 96 pixels wide, such as two 64×64 panels side by side, the text is larger:
 
-Display options:
+```
+UAL1259   B738 N12345   1/2
+────────────────────────────
+ALT 16,375 ft ^
+SPD 427 kt
+HDG 131 SE
+DST 1.4 mi NE
+```
 
-    --width [value]                 Set the width of one LED panel (default: 64)
-    --height [value]                Set the height of one LED panel (default: 64)
-    --chained-matrix [value]        Set the number of chained matrix panels (default: 1)
-    --parallel [value]              Set the number of parallel chains (1-3, default: 1)
+| Line | Meaning |
+| --- | --- |
+| Top line | Callsign. If there's none, the registration, or else the ICAO hex code. Aircraft type and registration appear only when the feed includes them (Ultrafeeder's aircraft database must be enabled). `1/2` shows the plane's place in the rotation when several are overhead. |
+| `ALT` | Barometric altitude in feet. `^` means climbing and `v` means descending (more than 300 ft/min). |
+| `SPD` | Ground speed in knots. |
+| `HDG` | Direction the plane is travelling, in degrees and as a compass point. |
+| `DST` | Distance from the antenna (or home) in miles, and the direction you'd look to see it. |
 
-Falling code options (same as FallingCodeSim):
+On a single 64×64 panel, the same information appears in a smaller font. Missing values show as `--`.
 
-    --max-chars [value]             Set the maximum number of characters (1-1000, default: 100)
-    --speed [value]                 Set the base speed for falling characters (1-100, default: 3)
-    --speed-variance [value]        Set the speed variance (0-100, default: 25)
-    --speed-effect [value]          Set the percentage of characters affected by speed variance (0-100, default: 100)
-    --tail-length [value]           Set the default length of the trails (1-50, default: 25)
-    --tail-length-variance [value]  Set the tail length variance as a percentage (0-100, default: 25)
-    --tail-length-effect [value]    Set the percentage of characters affected by tail length variance (0-100, default: 100)
+## Requirements
 
-Flight tracker options:
+**Hardware**
 
-    --adsb-url [url]                aircraft.json feed, e.g. http://192.168.1.10/data/aircraft.json
-                                    (without it, only the falling code is shown)
-    --radius [miles]                Show planes within this distance of the antenna (default: 2)
-    --home-lat [degrees]            Measure distance from this latitude instead of the antenna
-    --home-lon [degrees]            Measure distance from this longitude (use with --home-lat)
-    --max-altitude [feet]           Ignore planes above this altitude (default: 0 = no limit)
-    --poll-interval [seconds]       How often to read the feed (default: 2)
-    --min-plane-time [seconds]      Show a plane at least this long (default: 10)
-    --plane-cycle [seconds]         Time per plane when several are overhead (default: 6)
-    --rain-brightness [percent]     Falling code brightness behind plane details (0-100, default: 20)
-    --font-dir [path]               Folder containing the .bdf fonts
-    --help                          Display this help and exit
+- Raspberry Pi with an [Adafruit RGB Matrix Bonnet](https://www.adafruit.com/product/3211) (or HAT)
+- One or more HUB75 RGB LED panels, e.g. 64×64 ([example devices](https://www.aliexpress.com/item/3256805021298783.html))
 
-Panel layout: the display fills every panel. `--width` and `--height` describe one panel, `--chained-matrix` and `--parallel` say how many there are, and any `--led-*` option goes straight to the [rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix#changing-parameters-via-command-line-flags) library, e.g. `--led-pixel-mapper="U-mapper"`. Displays at least 96 pixels wide use larger text.
+**Software**
 
-Feed URL: for Ultrafeeder in bridge mode use `http://UNRAID-IP:8080/data/aircraft.json`; with its own IP on a custom network use `http://CONTAINER-IP/data/aircraft.json`.
+- The [rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix) library built in `~/rpi-rgb-led-matrix`. Adafruit's RGB Matrix Bonnet installer sets this up. If it's somewhere else, pass `RGB_LIB_DISTRIBUTION=/path/to/rpi-rgb-led-matrix` to `make`.
+- `g++` and `make` (`sudo apt install build-essential`)
+- No other libraries: HTTP and JSON handling are built in.
 
-Examples:
+**An ADS-B feed on your network**
 
-    sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://192.168.1.10/data/aircraft.json
-    sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://192.168.1.10/data/aircraft.json --radius 3 --max-altitude 15000
+Any readsb, tar1090 or Ultrafeeder `aircraft.json` over plain `http://` works. The receiver needs its location set, unless you use `--home-lat` / `--home-lon`. For [Ultrafeeder](https://github.com/BobGallardo/unraid-adsb-ultrafeeder), the feed address depends on its Docker network:
 
-## Check the feed without the panels
+| Ultrafeeder network | Feed URL |
+| --- | --- |
+| Bridge (template default) | `http://UNRAID-IP:8080/data/aircraft.json` |
+| Custom network with its own IP | `http://CONTAINER-IP/data/aircraft.json` |
 
-`adsb-check` prints every plane the tracker can see and which ones count as overhead:
+Check the feed from the Pi:
 
-    ./adsb-check http://192.168.1.10/data/aircraft.json 2
-    ./adsb-check http://192.168.1.10/data/aircraft.json 2 0 <home lat> <home lon>   # measure from home
+```bash
+curl -s http://YOUR-ADSB-HOST/data/aircraft.json | head -c 300
+```
 
-Run the simulated test of the plane switching with `make test`.
+## Quick start
 
-## Build and run at boot
+```bash
+git clone https://github.com/BobGallardo/falling-code-flight-tracker-matrix.git
+cd falling-code-flight-tracker-matrix
+make
 
-Prerequisites:
+# See what the tracker sees in your feed (no panels needed)
+./adsb-check http://YOUR-ADSB-HOST/data/aircraft.json 2
 
-* Raspberry Pi with an [Adafruit RGB Matrix Bonnet](https://www.adafruit.com/product/3211) and HUB75 RGB panels
-* The [rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix) library built in `~/rpi-rgb-led-matrix` (or set `RGB_LIB_DISTRIBUTION`)
-* An ADS-B feed on your network with the receiver's location set
+# Run it on two 64x64 panels side by side
+sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://YOUR-ADSB-HOST/data/aircraft.json
+```
 
-Build and install the program and its fonts:
+Press Ctrl+C to stop; the panels are cleared on exit. If another program, such as a boot service, is already driving the panels, stop it first (see [Everyday commands](#everyday-commands)).
 
-    make
-    sudo make install
+To try the plane screen when nothing is close, use a bigger radius for a moment, e.g. `--radius 10`.
 
-Install the included systemd service, then start it now and at every boot. Edit the `ExecStart` line in `falling-code-tracker.service` first: replace `YOUR-ADSB-HOST` with your feed's address and match the panel options to your setup, and add `--home-lat` / `--home-lon` there if you want them. Keep your coordinates in the installed copy only, not in a public repo. The service stops `falling-code.service` from FallingCodeSim if it's running, because only one program can drive the panels.
+## Options
 
-    sudo cp falling-code-tracker.service /etc/systemd/system/
-    sudo systemctl daemon-reload
-    sudo systemctl disable --now falling-code.service   # if you used FallingCodeSim
-    sudo systemctl enable --now falling-code-tracker.service
+Run `./falling-code-tracker --help` for the same list.
 
-Logs, including feed errors and planes as they pass:
+**Display**
 
-    journalctl -u falling-code-tracker.service -f
+| Option | Default | Description |
+| --- | --- | --- |
+| `--width [value]` | 64 | Width of one LED panel in pixels |
+| `--height [value]` | 64 | Height of one LED panel in pixels |
+| `--chained-matrix [value]` | 1 | Number of chained panels |
+| `--parallel [value]` | 1 | Number of parallel chains (1-3) |
+| `--led-*` | | Any rpi-rgb-led-matrix [option](https://github.com/hzeller/rpi-rgb-led-matrix#changing-parameters-via-command-line-flags), passed straight to the library, e.g. `--led-pixel-mapper="U-mapper"`, `--led-brightness=60`, `--led-slowdown-gpio=2` |
 
-## Credits
+The display fills every panel. `--width` and `--height` describe one panel; `--chained-matrix` and `--parallel` say how many there are. Use `--led-pixel-mapper` to arrange them, e.g. `"U-mapper"` to stack a chain or `"Rotate:90"` to turn the display.
 
-Includes [led-matrix-c.h](https://github.com/hzeller/rpi-rgb-led-matrix) and public-domain X11 misc-fixed BDF fonts from that library (see `fonts/README-fonts.txt`).
+**Falling code** (same as FallingCodeSim)
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--max-chars [value]` | 100 | Number of falling characters (1-1000) |
+| `--speed [value]` | 3 | Base fall speed (1-100) |
+| `--speed-variance [value]` | 25 | How much speeds vary, in percent (0-100) |
+| `--speed-effect [value]` | 100 | Percent of characters whose speed varies (0-100) |
+| `--tail-length [value]` | 25 | Trail length (1-50) |
+| `--tail-length-variance [value]` | 25 | How much trail lengths vary, in percent (0-100) |
+| `--tail-length-effect [value]` | 100 | Percent of characters whose trail length varies (0-100) |
+
+**Flight tracker**
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--adsb-url [url]` | none | `aircraft.json` feed. Without it, only the falling code is shown. |
+| `--radius [miles]` | 2 | Show planes within this distance |
+| `--home-lat [degrees]` | none | Measure from this latitude instead of the antenna |
+| `--home-lon [degrees]` | none | Measure from this longitude (use with `--home-lat`) |
+| `--max-altitude [feet]` | 0 | Ignore planes above this altitude; 0 means no limit |
+| `--poll-interval [seconds]` | 2 | How often to read the feed (minimum 0.5) |
+| `--min-plane-time [seconds]` | 10 | Show a plane at least this long |
+| `--plane-cycle [seconds]` | 6 | Time per plane when several are overhead |
+| `--rain-brightness [percent]` | 20 | Falling code brightness behind plane details; 0 turns it off |
+| `--font-dir [path]` | see below | Folder with `9x18B.bdf`, `6x10.bdf` and `4x6.bdf` |
+| `--help` | | Show the options and exit |
+
+Fonts are looked for in `--font-dir`, then `fonts/` next to the program, then `fonts/` in the current folder, then `/usr/local/share/falling-code-tracker/fonts` (where `sudo make install` puts them).
+
+## Examples
+
+Two 64×64 panels side by side, showing planes within 2 miles of the antenna:
+
+```bash
+sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://YOUR-ADSB-HOST/data/aircraft.json
+```
+
+Measure from your home instead of the antenna, with a 3-mile radius:
+
+```bash
+sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://YOUR-ADSB-HOST/data/aircraft.json \
+  --radius 3 --home-lat <your latitude> --home-lon <your longitude>
+```
+
+Only low planes, e.g. approaches into a nearby airport:
+
+```bash
+sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://YOUR-ADSB-HOST/data/aircraft.json \
+  --radius 3 --max-altitude 5000
+```
+
+Busier falling code with longer, more varied trails:
+
+```bash
+sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://YOUR-ADSB-HOST/data/aircraft.json \
+  --max-chars 150 --speed 3 --speed-variance 50 --tail-length 25 --tail-length-variance 80
+```
+
+Plain plane screen with no falling code behind it, each plane shown for 10 seconds:
+
+```bash
+sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://YOUR-ADSB-HOST/data/aircraft.json \
+  --rain-brightness 0 --plane-cycle 10
+```
+
+Four panels in a 2×2 square (one chain, folded):
+
+```bash
+sudo ./falling-code-tracker --chained-matrix 4 --led-pixel-mapper="U-mapper" \
+  --adsb-url http://YOUR-ADSB-HOST/data/aircraft.json
+```
+
+A single 64×64 panel at lower brightness:
+
+```bash
+sudo ./falling-code-tracker --led-brightness=50 --adsb-url http://YOUR-ADSB-HOST/data/aircraft.json
+```
+
+Falling code only, with no feed:
+
+```bash
+sudo ./falling-code-tracker --chained-matrix 2
+```
+
+## Run at boot with systemd
+
+The included `falling-code-tracker.service` starts the tracker at boot and restarts it if it stops.
+
+1. Build and install the program and fonts:
+
+   ```bash
+   make
+   sudo make install
+   ```
+
+2. Edit `falling-code-tracker.service`. In the `ExecStart` line, replace `YOUR-ADSB-HOST` with your feed's address, match the panel options to your setup, and add `--home-lat` / `--home-lon` if you want them. Keep your real address and coordinates in the installed copy only, not in a public repo.
+
+3. Install and start the service:
+
+   ```bash
+   sudo cp falling-code-tracker.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl disable --now falling-code.service   # only if you used FallingCodeSim's service
+   sudo systemctl enable --now falling-code-tracker.service
+   ```
+
+Only one program can drive the panels at a time. The service has `Conflicts=falling-code.service`, so starting it stops FallingCodeSim's service.
+
+## Everyday commands
+
+Status and logs:
+
+```bash
+systemctl status falling-code-tracker.service           # running? recent log lines
+journalctl -u falling-code-tracker.service -f           # follow the log live (Ctrl+C to stop)
+journalctl -u falling-code-tracker.service --since today
+```
+
+The log shows the feed being watched, feed errors and recoveries, and each plane as it appears:
+
+```
+Watching http://YOUR-ADSB-HOST/data/aircraft.json for planes within 2 mi of home
+Showing SWA4936 (1/2, 1.8 mi)
+Showing N3056Y (2/2, 1.9 mi)
+No planes overhead; back to the falling code
+```
+
+Start, stop and restart:
+
+```bash
+sudo systemctl restart falling-code-tracker.service
+sudo systemctl stop falling-code-tracker.service        # panels go dark until started again
+sudo systemctl start falling-code-tracker.service
+```
+
+Change settings, such as the radius:
+
+```bash
+sudo nano /etc/systemd/system/falling-code-tracker.service   # edit the ExecStart line
+sudo systemctl daemon-reload
+sudo systemctl restart falling-code-tracker.service
+```
+
+Turn starting at boot on or off:
+
+```bash
+sudo systemctl enable falling-code-tracker.service
+sudo systemctl disable falling-code-tracker.service
+```
+
+Switch back to FallingCodeSim's falling code only, and back again:
+
+```bash
+sudo systemctl disable --now falling-code-tracker.service && sudo systemctl enable --now falling-code.service
+sudo systemctl disable --now falling-code.service && sudo systemctl enable --now falling-code-tracker.service
+```
+
+Run by hand for testing while the service is installed:
+
+```bash
+sudo systemctl stop falling-code-tracker.service
+sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://YOUR-ADSB-HOST/data/aircraft.json --radius 10
+sudo systemctl start falling-code-tracker.service
+```
+
+## Updating
+
+After pulling or changing the code:
+
+```bash
+cd ~/falling-code-flight-tracker-matrix
+git pull
+make && make test
+sudo systemctl stop falling-code-tracker.service
+sudo make install
+sudo systemctl start falling-code-tracker.service
+```
+
+`sudo make install` only replaces the program and fonts. Your installed service file and its settings are left alone.
+
+## Testing without the panels
+
+Print every plane the tracker can see and which ones count as overhead:
+
+```bash
+./adsb-check http://YOUR-ADSB-HOST/data/aircraft.json                 # 2-mile radius
+./adsb-check http://YOUR-ADSB-HOST/data/aircraft.json 10              # 10-mile radius
+./adsb-check http://YOUR-ADSB-HOST/data/aircraft.json 5 10000         # under 10,000 ft
+./adsb-check http://YOUR-ADSB-HOST/data/aircraft.json 2 0 <lat> <lon> # measured from home
+```
+
+The arguments are, in order: feed URL, radius in miles, maximum altitude in feet (0 = any), and home latitude and longitude.
+
+Run the simulated test of the plane switching (rotation order, minimum time on screen, returning to the code):
+
+```bash
+make test
+```
+
+## Troubleshooting
+
+| Problem | What to check |
+| --- | --- |
+| Planes never appear | Run `./adsb-check` with your feed URL and a large radius. If it shows planes but none are overhead, increase `--radius` or check `--max-altitude`. If it shows none, check the receiver's location setting or use `--home-lat` / `--home-lon`. |
+| `ADS-B feed error: can't connect ... Connection refused` | Wrong address or port. Ultrafeeder in bridge mode uses port 8080; with its own IP it uses port 80. Try the URL with `curl` from the Pi. |
+| `ADS-B feed error: server replied: HTTP/1.1 404` | The path is wrong. It should end in `/data/aircraft.json`. |
+| `URL must start with http://` | HTTPS isn't supported. Use the feed's plain `http://` address on your local network. |
+| `Could not load fonts` | Run `sudo make install`, or pass `--font-dir` pointing at the repo's `fonts/` folder. |
+| `Could not initialize matrix` | Run with `sudo`, and make sure no other program or service is driving the panels. |
+| Only part of the display lights up | Check `--width`, `--height`, `--chained-matrix` and `--parallel` against your panels. |
+| Flicker or noise on the panels | Try `--led-slowdown-gpio=2` (or higher) and see the [rpi-rgb-led-matrix troubleshooting guide](https://github.com/hzeller/rpi-rgb-led-matrix#troubleshooting). |
+| No type or registration on the plane screen | The feed doesn't include them. Enable the aircraft database in Ultrafeeder (tar1090). |
+| Distances look a little off | The receiver's location may be rough, or the antenna isn't at your home. Use `--home-lat` / `--home-lon`. |
+
+## Project layout
+
+```
+src/main.cpp                  Display, falling code, plane screen, options
+src/adsb.cpp, src/adsb.h      HTTP download and aircraft.json parsing
+src/selector.h                Decides when to show planes and which one
+src/json.h                    Small built-in JSON parser
+tools/adsb-check.cpp          Feed checker (no panels needed)
+tools/selector-test.cpp       Simulated test of the plane switching
+fonts/                        BDF fonts used on the plane screen
+include/led-matrix-c.h        rpi-rgb-led-matrix C API header
+falling-code-tracker.service  systemd service (edit before installing)
+Makefile                      make, make test, sudo make install, make clean
+```
+
+## Privacy
+
+Your home coordinates and the address of your receiver reveal where you live. Keep them in the installed service file at `/etc/systemd/system/falling-code-tracker.service`, not in this repo or any public copy of it. The repo's service file uses the placeholder `YOUR-ADSB-HOST` on purpose.
+
+## Credits and license
+
+- Falling code animation from [FallingCodeSim](https://github.com/BobGallardo/FallingCodeSim).
+- LED panel driver: [rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix) by Henner Zeller. This repo includes its `led-matrix-c.h` header.
+- Fonts: public-domain X11 misc-fixed BDF fonts from rpi-rgb-led-matrix (see `fonts/README-fonts.txt`).
+- Aircraft data: your own ADS-B receiver, e.g. [SDR-Enthusiasts Ultrafeeder](https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder).
+
+Licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).
