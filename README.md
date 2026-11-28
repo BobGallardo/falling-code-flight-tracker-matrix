@@ -162,6 +162,22 @@ sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://YOUR-ADSB-HOST/
   --radius 3 --home-lat <your latitude> --home-lon <your longitude>
 ```
 
+See planes more often and for longer: a 3-mile radius catches more passes, and each plane stays on screen at least 30 seconds, even one that only clips the edge:
+
+```bash
+sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://YOUR-ADSB-HOST/data/aircraft.json \
+  --radius 3 --min-plane-time 30
+```
+
+The full setup used on the original two-panel build, with dense, varied falling code, a 3-mile radius around home and a 30-second minimum per plane. This is a good starting point for your service's `ExecStart` line:
+
+```bash
+sudo ./falling-code-tracker --chained-matrix 2 --max-chars 150 --speed 3 --speed-variance 50 --speed-effect 100 \
+  --tail-length 25 --tail-length-variance 80 --tail-length-effect 100 \
+  --adsb-url http://YOUR-ADSB-HOST/data/aircraft.json --radius 3 --min-plane-time 30 \
+  --home-lat <your latitude> --home-lon <your longitude>
+```
+
 Only low planes, e.g. approaches into a nearby airport:
 
 ```bash
