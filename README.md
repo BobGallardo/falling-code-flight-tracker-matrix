@@ -144,8 +144,16 @@ The display fills every panel. `--width` and `--height` describe one panel; `--c
 | `--plane-cycle [seconds]` | 6 | Time per plane when several are overhead |
 | `--rain-brightness [percent]` | 20 | Falling code brightness behind plane details; 0 turns it off |
 | `--font-dir [path]` | see below | Folder with `9x18B.bdf`, `6x10.bdf` and `4x6.bdf` |
+| `--rain-color [hex]` | 00ff00 | Falling code color; the tail fades from it to black |
+| `--title-color [hex]` | c8ffc8 | Callsign |
+| `--info-color [hex]` | 00c800 | Aircraft type and registration beside the callsign |
+| `--label-color [hex]` | 008c00 | ALT / SPD / HDG / DST labels and the `1/3` counter |
+| `--value-color [hex]` | 78ff78 | Values after the labels |
+| `--divider-color [hex]` | 004600 | Line under the callsign |
 | `--web-port [port]` | 0 | Serve a live copy of the display on this port (see [Live preview](#live-preview-in-a-browser)); 0 turns it off |
 | `--help` | | Show the options and exit |
+
+Colors are 6 hex digits, `RRGGBB`, with or without a leading `#`. The defaults are the original green look.
 
 Fonts are looked for in `--font-dir`, then `fonts/` next to the program, then `fonts/` in the current folder, then `/usr/local/share/falling-code-tracker/fonts` (where `sudo make install` puts them).
 
@@ -228,9 +236,16 @@ Add `--web-port 8080` and the tracker serves a live copy of the panels at `http:
 sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://192.168.1.10/data/aircraft.json --web-port 8080
 ```
 
-- The tracker keeps a copy of each frame as it draws it, so the page shows exactly what the program sends to the panels, at the panels' full resolution.
+- The tracker keeps a copy of each frame as it draws it, so the page shows exactly what the program sends to the panels, at the panels' full resolution. A screen shows colors a little differently from LEDs, so judge final colors on the panels.
+
+**Changing colors live.** Under the preview there's a color picker and a hex box for each color. A change shows on the panels right away, with no restart. Other open copies of the page catch up within a few seconds.
+
+- **Show test plane (20 s)** puts a made-up plane (TEST123) on the panels, so you can try the plane-screen colors when nothing is overhead.
+- **Reset to startup colors** goes back to the colors the tracker started with. **Built-in defaults** goes back to the original green.
+- Changes last until the tracker restarts. To keep them, the page lists the matching options, for example `--rain-color ff0000`. Add them to the `ExecStart` line in `/etc/systemd/system/falling-code-tracker.service`, then run `sudo systemctl daemon-reload` and `sudo systemctl restart falling-code-tracker`.
+- `GET /settings` returns the colors as JSON. `POST /settings` with a form body like `rain=ff0000` changes them. POST requests need the header `X-Preview: 1`.
 - `GET /frame` returns the latest frame as raw bytes: width and height as 2-byte little-endian numbers, then one R, G, B byte per pixel, row by row. Use it if you want to build your own viewer.
-- The page is read-only and has no login. Anyone who can reach the port can watch, so keep it on your home network and don't forward the port on your router.
+- The page has no login. Anyone who can reach the port can watch and change the colors, so keep it on your home network and don't forward the port on your router.
 - Pick a port that nothing else uses. Port 80 is often taken by another web server, such as lighttpd.
 
 ## Run at boot with systemd
@@ -370,6 +385,7 @@ src/main.cpp                  Display, falling code, plane screen, options
 src/adsb.cpp, src/adsb.h      HTTP download and aircraft.json parsing
 src/selector.h                Decides when to show planes and which one
 src/json.h                    Small built-in JSON parser
+src/colors.h                  Color settings shared by the options and the page
 src/preview.h                 Keeps a copy of each frame for the preview page
 src/web.cpp, src/web.h        Built-in web server for the preview page
 tools/adsb-check.cpp          Feed checker (no panels needed)

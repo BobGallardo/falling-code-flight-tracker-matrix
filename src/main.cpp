@@ -8,6 +8,7 @@
 #include "led-matrix.h"
 #include "graphics.h"
 #include "adsb.h"
+#include "colors.h"
 #include "preview.h"
 #include "selector.h"
 #include "web.h"
@@ -53,6 +54,8 @@ double planeCycleSec = 6.0;      // With several planes overhead, show each for 
 int rainBrightness = 20;         // Brightness percent of the falling code behind plane details; 0 = off
 std::string fontDir;             // Folder with the .bdf fonts
 int webPort = 0;                 // Port for the live preview web page; 0 = off
+Colors startColors;              // Colors from the command line (defaults are the original look)
+const double testPlaneSec = 20;  // How long the preview page's test plane stays on screen
 
 int canvasWidth = 0;             // Full display size, read from the library after setup
 int canvasHeight = 0;
@@ -96,8 +99,16 @@ void printHelp() {
               << "  --plane-cycle [seconds]         Time per plane when several are overhead (default: 6)\n"
               << "  --rain-brightness [percent]     Falling code brightness behind plane details (0-100, default: 20)\n"
               << "  --font-dir [path]               Folder containing the .bdf fonts\n"
+              << "Colors (6 hex digits, RRGGBB; the defaults are the original look):\n"
+              << "  --rain-color [hex]              Falling code (default: 00ff00)\n"
+              << "  --title-color [hex]             Callsign (default: c8ffc8)\n"
+              << "  --info-color [hex]              Type and registration beside the callsign (default: 00c800)\n"
+              << "  --label-color [hex]             ALT/SPD/HDG/DST labels and the 1/3 counter (default: 008c00)\n"
+              << "  --value-color [hex]             Values after the labels (default: 78ff78)\n"
+              << "  --divider-color [hex]           Line under the callsign (default: 004600)\n"
               << "Preview:\n"
-              << "  --web-port [port]               Serve a live copy of the display at http://<pi>:<port>/ (default: 0 = off)\n"
+              << "  --web-port [port]               Serve a live copy of the display, with live color controls,\n"
+              << "                                  at http://<pi>:<port>/ (default: 0 = off)\n"
               << "  --help                          Display this help and exit\n"
               << "Panel layout:\n"
               << "  Any --led-* option is passed to the rpi-rgb-led-matrix library. Use\n"
@@ -105,6 +116,21 @@ void printHelp() {
               << "Examples:\n"
               << "  sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://192.168.1.10/data/aircraft.json\n"
               << "  sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://192.168.1.10/data/aircraft.json --radius 3 --max-altitude 15000\n";
+}
+
+// Handles --rain-color and the other color options. Returns true if it used the value.
+static bool parseColorOption(const char *option, const char *value) {
+    int n;
+    const ColorField *fields = colorFields(n);
+    for (int i = 0; i < n; ++i) {
+        if (strcmp(option, fields[i].flag) != 0) continue;
+        if (!value) return false;
+        if (!parseHexColor(value, startColors.*(fields[i].member)))
+            std::cerr << option << " needs 6 hex digits like 00ff00; got \"" << value << "\", keeping "
+                      << toHex(startColors.*(fields[i].member)) << std::endl;
+        return true;
+    }
+    return false;
 }
 
 void parseArguments(int argc, char **argv) {
@@ -136,6 +162,7 @@ void parseArguments(int argc, char **argv) {
         else if (strcmp(a, "--font-dir") == 0 && hasValue) fontDir = argv[++i];
         else if (strcmp(a, "--web-port") == 0 && hasValue) webPort = atoi(argv[++i]);
         else if (strncmp(a, "--led-", 6) == 0) continue; // Handled by the LED library
+        else if (parseColorOption(a, hasValue ? argv[i + 1] : nullptr)) ++i;
         else std::cerr << "Unknown option or missing value for: " << a << std::endl;
     }
     if (homeLatSet != homeLonSet)
@@ -180,7 +207,7 @@ void initCharacters() {
 }
 
 // Moves the characters and draws them at the given brightness (0-100 percent).
-void updateAndDrawCharacters(rgb_matrix::Canvas *canvas, int brightnessPercent) {
+void updateAndDrawCharacters(rgb_matrix::Canvas *canvas, const Rgb &color, int brightnessPercent) {
     for (auto &character : characters) {
         character.y += character.fallSpeed;
         if (character.y - character.tailLength > canvasHeight) {
@@ -193,7 +220,8 @@ void updateAndDrawCharacters(rgb_matrix::Canvas *canvas, int brightnessPercent) 
             if (tailY < 0 || tailY >= canvasHeight) continue;
             int intensity = (255 * (character.tailLength - j)) / character.tailLength;
             intensity = intensity * brightnessPercent / 100;
-            canvas->SetPixel(character.x, tailY, 0, intensity, 0);
+            canvas->SetPixel(character.x, tailY, color.r * intensity / 255, color.g * intensity / 255,
+                             color.b * intensity / 255);
         }
     }
 }
@@ -298,20 +326,21 @@ static std::string withCommas(int n) {
 }
 
 // Draws "LABEL value" with the label dimmer than the value. Returns the x after the text.
-static int drawText(rgb_matrix::Canvas *c, const rgb_matrix::Font *f, int x, int y,
-                    uint8_t r, uint8_t g, uint8_t b, const char *text) {
-    return rgb_matrix::DrawText(c, *f, x, y, rgb_matrix::Color(r, g, b), nullptr, text, 0);
+static int drawText(rgb_matrix::Canvas *c, const rgb_matrix::Font *f, int x, int y, const Rgb &color,
+                    const char *text) {
+    return rgb_matrix::DrawText(c, *f, x, y, rgb_matrix::Color(color.r, color.g, color.b), nullptr, text, 0);
 }
 
-static int drawField(rgb_matrix::Canvas *c, const rgb_matrix::Font *f, int x, int y, const char *label,
-                     const std::string &value) {
-    x += drawText(c, f, x, y, 0, 140, 0, label);
-    x += drawText(c, f, x, y, 0, 140, 0, " ");
-    x += drawText(c, f, x, y, 120, 255, 120, value.c_str());
+static int drawField(rgb_matrix::Canvas *c, const rgb_matrix::Font *f, const Colors &colors, int x, int y,
+                     const char *label, const std::string &value) {
+    x += drawText(c, f, x, y, colors.label, label);
+    x += drawText(c, f, x, y, colors.label, " ");
+    x += drawText(c, f, x, y, colors.value, value.c_str());
     return x;
 }
 
-void drawPlane(rgb_matrix::Canvas *c, const Fonts &fonts, const Plane &p, int index, int count) {
+void drawPlane(rgb_matrix::Canvas *c, const Fonts &fonts, const Colors &colors, const Plane &p, int index,
+               int count) {
     int titleBase = fonts.title->baseline();
     int titleHeight = fonts.title->height();
     int infoBase = fonts.info->baseline();
@@ -319,7 +348,7 @@ void drawPlane(rgb_matrix::Canvas *c, const Fonts &fonts, const Plane &p, int in
     const int left = 1;
 
     // Callsign, then type and registration if the feed has them.
-    int x = left + drawText(c, fonts.title, left, titleBase, 200, 255, 200, p.label().c_str());
+    int x = left + drawText(c, fonts.title, left, titleBase, colors.title, p.label().c_str());
     std::string extra = p.type;
     if (!p.registration.empty() && p.registration != p.label())
         extra += (extra.empty() ? "" : " ") + p.registration;
@@ -331,16 +360,16 @@ void drawPlane(rgb_matrix::Canvas *c, const Fonts &fonts, const Plane &p, int in
         std::string pos = std::to_string(index + 1) + "/" + std::to_string(count);
         int w = static_cast<int>(pos.size()) * charW;
         if (x + 4 + w <= canvasWidth) {
-            drawText(c, fonts.info, canvasWidth - w - 1, titleBase, 0, 140, 0, pos.c_str());
+            drawText(c, fonts.info, canvasWidth - w - 1, titleBase, colors.label, pos.c_str());
             rightEdge = canvasWidth - w - 4;
         }
     }
     // Small text sits on the callsign's baseline, only if it fits.
     if (!extra.empty() && x + 4 + static_cast<int>(extra.size()) * charW <= rightEdge)
-        drawText(c, fonts.info, x + 4, titleBase, 0, 200, 0, extra.c_str());
+        drawText(c, fonts.info, x + 4, titleBase, colors.info, extra.c_str());
 
     int dividerY = titleHeight - 1;
-    rgb_matrix::DrawLine(c, 0, dividerY, canvasWidth - 1, dividerY, rgb_matrix::Color(0, 70, 0));
+    rgb_matrix::DrawLine(c, 0, dividerY, canvasWidth - 1, dividerY, rgb_matrix::Color(colors.divider.r, colors.divider.g, colors.divider.b));
 
     int lineY = dividerY + 2 + infoBase;
     int step = infoHeight + 1;
@@ -348,21 +377,40 @@ void drawPlane(rgb_matrix::Canvas *c, const Fonts &fonts, const Plane &p, int in
     std::string alt = p.hasAltitude ? withCommas(p.altitudeFt) + " ft" : "--";
     if (p.hasVerticalRate && p.verticalRateFpm > 300) alt += " ^";
     else if (p.hasVerticalRate && p.verticalRateFpm < -300) alt += " v";
-    drawField(c, fonts.info, left, lineY, "ALT", alt);
+    drawField(c, fonts.info, colors, left, lineY, "ALT", alt);
     lineY += step;
 
     char buf[32];
     if (p.hasSpeed) snprintf(buf, sizeof(buf), "%.0f kt", p.speedKt);
-    drawField(c, fonts.info, left, lineY, "SPD", p.hasSpeed ? buf : "--");
+    drawField(c, fonts.info, colors, left, lineY, "SPD", p.hasSpeed ? buf : "--");
     lineY += step;
 
     if (p.hasTrack) snprintf(buf, sizeof(buf), "%.0f %s", p.trackDeg, compassPoint(p.trackDeg));
-    drawField(c, fonts.info, left, lineY, "HDG", p.hasTrack ? buf : "--");
+    drawField(c, fonts.info, colors, left, lineY, "HDG", p.hasTrack ? buf : "--");
     lineY += step;
 
     snprintf(buf, sizeof(buf), "%.1f mi%s%s", p.distanceMi, p.hasDirection ? " " : "",
              p.hasDirection ? compassPoint(p.directionDeg) : "");
-    drawField(c, fonts.info, left, lineY, "DST", buf);
+    drawField(c, fonts.info, colors, left, lineY, "DST", buf);
+}
+
+// A made-up plane that uses every color, for trying colors from the preview page.
+static const Plane &testPlane() {
+    static Plane p = [] {
+        Plane t;
+        t.hex = "test00";
+        t.callsign = "TEST123";
+        t.type = "B738";
+        t.registration = "N12345";
+        t.hasAltitude = true; t.altitudeFt = 4500;
+        t.hasVerticalRate = true; t.verticalRateFpm = -800;
+        t.hasSpeed = true; t.speedKt = 210;
+        t.hasTrack = true; t.trackDeg = 135;
+        t.distanceMi = 1.2;
+        t.hasDirection = true; t.directionDeg = 300;
+        return t;
+    }();
+    return p;
 }
 
 // ---- Main ----
@@ -394,9 +442,11 @@ int main(int argc, char **argv) {
     Fonts fonts;
     std::thread feedThread;
     bool tracking = false;
+    // Fonts are also needed for the preview page's test plane.
+    bool haveFonts = (!adsbUrl.empty() || webPort > 0) && loadFonts(fonts);
     if (adsbUrl.empty()) {
         std::cerr << "No --adsb-url given; showing the falling code only." << std::endl;
-    } else if (loadFonts(fonts)) {
+    } else if (haveFonts) {
         tracking = true;
         feedThread = std::thread(feedLoop);
         std::cerr << "Watching " << adsbUrl << " for planes within " << overheadRadiusMi << " mi of "
@@ -408,8 +458,14 @@ int main(int argc, char **argv) {
     // Live preview: draw through a mirror that keeps a copy of each frame for the web page.
     MirrorCanvas mirror(canvasWidth, canvasHeight);
     FrameStore frames;
+    ColorStore colorStore;
+    colorStore.startup = startColors;
+    colorStore.set(startColors);
+    std::atomic<bool> testPlaneWanted(false);
+    double testPlaneUntil = 0;
     std::thread webThread;
-    if (webPort > 0) webThread = std::thread([&] { runWebServer(webPort, frames, running); });
+    if (webPort > 0)
+        webThread = std::thread([&] { runWebServer(webPort, WebContext{frames, colorStore, testPlaneWanted, running}); });
 
     PlaneSelector selector;
     selector.minPlaneTimeSec = minPlaneTimeSec;
@@ -440,12 +496,26 @@ int main(int argc, char **argv) {
         mirror.setTarget(panel);
         rgb_matrix::Canvas *draw = webPort > 0 ? static_cast<rgb_matrix::Canvas *>(&mirror) : panel;
 
+        if (testPlaneWanted.exchange(false)) {
+            if (haveFonts) {
+                testPlaneUntil = now + testPlaneSec;
+                std::cerr << "Showing the test plane from the preview page" << std::endl;
+            } else {
+                std::cerr << "Can't show the test plane: fonts didn't load" << std::endl;
+            }
+        }
+        bool testing = now < testPlaneUntil;
+
+        const Colors colors = colorStore.get();
         draw->Clear();
-        if (selector.active()) {
-            updateAndDrawCharacters(draw, rainBrightness);
-            drawPlane(draw, fonts, selector.current(), selector.index(), selector.count());
+        if (testing) {
+            updateAndDrawCharacters(draw, colors.rain, rainBrightness);
+            drawPlane(draw, fonts, colors, testPlane(), 0, 2);
+        } else if (selector.active()) {
+            updateAndDrawCharacters(draw, colors.rain, rainBrightness);
+            drawPlane(draw, fonts, colors, selector.current(), selector.index(), selector.count());
         } else {
-            updateAndDrawCharacters(draw, 100);
+            updateAndDrawCharacters(draw, colors.rain, 100);
         }
         if (webPort > 0) frames.publish(mirror);
         canvas = led_matrix_swap_on_vsync(matrix, canvas);
