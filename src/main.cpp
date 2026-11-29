@@ -56,6 +56,7 @@ double planeCycleSec = 6.0;      // With several planes overhead, show each for 
 int rainBrightness = 20;         // Brightness percent of the falling code behind plane details; 0 = off
 std::string fontDir;             // Folder with the .bdf fonts
 int webPort = 0;                 // Port for the live preview web page; 0 = off
+std::string webSshCommand;       // Login command the preview page shows; empty = a generic example
 Colors startColors;              // Colors from the command line (defaults are the original look)
 
 int canvasWidth = 0;             // Full display size, read from the library after setup
@@ -110,6 +111,8 @@ void printHelp() {
               << "Preview:\n"
               << "  --web-port [port]               Serve a live copy of the display, where colors can be tried,\n"
               << "                                  at http://<pi>:<port>/ (default: 0 = off)\n"
+              << "  --web-ssh-command [text]        Login command the page shows in its steps for applying colors\n"
+              << "                                  (default: ssh <your-user>@<the address you browsed to>)\n"
 
               << "  --help                          Display this help and exit\n"
               << "Panel layout:\n"
@@ -163,6 +166,7 @@ void parseArguments(int argc, char **argv) {
         else if (strcmp(a, "--rain-brightness") == 0 && hasValue) rainBrightness = atoi(argv[++i]);
         else if (strcmp(a, "--font-dir") == 0 && hasValue) fontDir = argv[++i];
         else if (strcmp(a, "--web-port") == 0 && hasValue) webPort = atoi(argv[++i]);
+        else if (strcmp(a, "--web-ssh-command") == 0 && hasValue) webSshCommand = argv[++i];
         else if (strncmp(a, "--led-", 6) == 0) continue; // Handled by the LED library
         else if (parseColorOption(a, hasValue ? argv[i + 1] : nullptr)) ++i;
         else std::cerr << "Unknown option or missing value for: " << a << std::endl;
@@ -484,7 +488,8 @@ int main(int argc, char **argv) {
     std::atomic<double> sampleWantedUntil(0);
     std::thread webThread;
     if (webPort > 0)
-        webThread = std::thread([&] { runWebServer(webPort, WebContext{frames, sampleFrames, sampleWantedUntil, haveFonts, startColors, running}); });
+        webThread = std::thread([&] { runWebServer(webPort, WebContext{frames, sampleFrames, sampleWantedUntil, haveFonts, startColors, webSshCommand,
+                                                                 "falling-code-tracker-colors", running}); });
 
     PlaneSelector selector;
     selector.minPlaneTimeSec = minPlaneTimeSec;

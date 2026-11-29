@@ -66,7 +66,7 @@ static const char kPage[] = R"HTML(<!doctype html>
   .note.draft { color: var(--warn); }
   .flags { margin-top: 16px; }
   .flags p, .flags li { margin: 0 0 6px; color: var(--dim); font-size: 12px; }
-  .flags ol { margin: 10px 0 0; padding-left: 20px; }
+  .flags ol { margin: 10px 0 8px; padding-left: 20px; }
   .flags code { color: var(--fg); }
   .flags pre { margin: 0; padding: 8px 10px; background: #000; border: 1px solid var(--line);
     border-radius: 5px; white-space: pre-wrap; word-break: break-all; min-height: 1.4em; }
@@ -78,7 +78,7 @@ static const char kPage[] = R"HTML(<!doctype html>
 </head>
 <body>
 <main>
-  <div class="views" role="group" aria-label="What to preview">
+  <div class="views" id="views" role="group" aria-label="What to preview" hidden>
     <button id="viewLive" aria-pressed="true">Live display</button>
     <button id="viewSample" aria-pressed="false">Sample plane screen</button>
   </div>
@@ -105,14 +105,12 @@ static const char kPage[] = R"HTML(<!doctype html>
 
     <div class="flags" id="cli" hidden>
       <p>To use the colors shown above on the panels:</p>
-      <pre id="flags"></pre>
-      <button class="copy" id="copy">Copy</button>
       <ol>
-        <li>Log in to the Pi: <code>ssh <span id="sshHost"></span></code></li>
-        <li>Open the service file: <code>sudo nano /etc/systemd/system/falling-code-tracker.service</code></li>
-        <li>On the <code>ExecStart</code> line, delete any <code>--...-color</code> options already there, then add the options above to the end of the line.</li>
-        <li>Save, then apply: <code>sudo systemctl daemon-reload &amp;&amp; sudo systemctl restart falling-code-tracker</code></li>
+        <li>Log in to the Pi: <code id="sshCommand"></code></li>
+        <li>Run this command. It sets the colors in the service and restarts it:</li>
       </ol>
+      <pre id="flags"></pre>
+      <button class="copy" id="copy">Copy command</button>
     </div>
   </section>
 </main>
@@ -177,6 +175,7 @@ function setState(cls, text) { $('state').className = cls; $('stateText').textCo
 function showWhat() {
   const dirty = isDirty();
   const where = view === 'sample' ? 'Sample plane screen (not on the panels)' : 'Live display';
+  if (!settings) return;
   $('what').textContent = dirty ? where + ' with your draft colors' : where;
   $('what').className = 'what' + (dirty ? ' draft' : '');
   $('frame').classList.toggle('draft', dirty);
@@ -190,8 +189,10 @@ async function frameLoop() {
       const res = await fetch(view === 'sample' ? 'layers?view=sample' : 'layers', { cache: 'no-store' });
       if (!res.ok) throw new Error(res.status);
       const buf = new Uint8Array(await res.arrayBuffer());
-      const fw = buf[0] | buf[1] << 8, fh = buf[2] | buf[3] << 8, roles = 6, start = 4 + roles * 3;
-      if (fw && fh && buf.length >= start + fw * fh * 2) {
+      // The number of colors comes from the settings, so wait for them.
+      const roles = settings ? settings.fields.length : 0, start = 4 + roles * 3;
+      const fw = buf[0] | buf[1] << 8, fh = buf[2] | buf[3] << 8;
+      if (roles && fw && fh && buf.length >= start + fw * fh * 2) {
         if (fw !== w || fh !== h) {
           w = fw; h = fh; small.width = w; small.height = h;
           image = sctx.createImageData(w, h);
@@ -282,9 +283,13 @@ function refresh(fillInputs) {
     r.row.classList.toggle('changed', v !== settings.colors[f.key]);
   }
   $('note').classList.toggle('draft', dirty);
+  $('sshCommand').textContent = settings.sshCommand || ('ssh <your-user>@' + location.hostname);
+  // --reset first, so the display ends up with exactly these colors.
   const flags = settings.fields.filter(f => draft[f.key] !== settings.defaults[f.key]).map(f => f.flag + ' ' + draft[f.key]);
-  $('flags').textContent = flags.length ? flags.join(' ') : '(none: these are the built-in defaults, so no color options are needed)';
-  $('viewSample').disabled = !settings.canSample;
+  $('flags').textContent = ['sudo', settings.applyCommand, '--reset'].concat(flags).join(' ');
+  // The sample plane screen only exists when the app has one and its fonts loaded.
+  $('views').hidden = !settings.canSample;
+  if (!settings.canSample && view === 'sample') setView('live');
   showWhat();
 }
 
@@ -293,7 +298,6 @@ $('startup').onclick = () => settings && setDraft(settings.colors);
 $('defaults').onclick = () => settings && setDraft(settings.defaults);
 
 // ---- Command-line options ----
-$('sshHost').textContent = '<your-user>@' + location.hostname;
 $('showCli').onclick = (e) => {
   $('cli').hidden = !$('cli').hidden;
   e.currentTarget.textContent = $('cli').hidden ? 'Show command-line options' : 'Hide command-line options';
@@ -354,6 +358,16 @@ static double secondsNow() {
     return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 
+static std::string jsonString(const std::string &text) {
+    std::string out = "\"";
+    for (unsigned char ch : text) {
+        if (ch == '"' || ch == '\\') { out += '\\'; out += static_cast<char>(ch); }
+        else if (ch < 0x20) { char buf[8]; snprintf(buf, sizeof(buf), "\\u%04x", ch); out += buf; }
+        else out += static_cast<char>(ch);
+    }
+    return out + "\"";
+}
+
 static std::string colorsJson(const Colors &c) {
     int n;
     const ColorField *fields = colorFields(n);
@@ -373,6 +387,8 @@ static std::string settingsJson(const WebContext &ctx) {
     j += "],\"colors\":" + colorsJson(ctx.colors);
     j += ",\"defaults\":" + colorsJson(Colors());
     j += std::string(",\"canSample\":") + (ctx.canSample ? "true" : "false");
+    j += ",\"sshCommand\":" + jsonString(ctx.sshCommand);
+    j += ",\"applyCommand\":" + jsonString(ctx.applyCommand);
     return j + "}";
 }
 

@@ -150,6 +150,7 @@ The display fills every panel. `--width` and `--height` describe one panel; `--c
 | `--label-color [hex]` | 008c00 | ALT / SPD / HDG / DST labels and the `1/3` counter |
 | `--value-color [hex]` | 78ff78 | Values after the labels |
 | `--divider-color [hex]` | 004600 | Line under the callsign |
+| `--web-ssh-command [text]` | generic | Login command the preview page shows in its steps for applying colors (see [Live preview](#live-preview-in-a-browser)) |
 | `--web-port [port]` | 0 | Serve a live copy of the display on this port (see [Live preview](#live-preview-in-a-browser)); 0 turns it off |
 | `--help` | | Show the options and exit |
 
@@ -240,9 +241,24 @@ The tracker keeps a copy of each frame as it draws it, so the page shows exactly
 
 **Trying colors.** Under the preview there's a color picker and a hex box for each color. Picking a color changes only the preview in your browser, never the panels. The preview gets a yellow border while it shows your draft colors.
 
-- **Live display / Sample plane screen** switches the preview between the real display and a made-up plane (TEST123) drawn off-screen, so you can try the plane-screen colors when nothing is overhead. The sample never appears on the panels.
+- **Live display / Sample plane screen** (shown when the fonts loaded) switches the preview between the real display and a made-up plane (TEST123) drawn off-screen, so you can try the plane-screen colors when nothing is overhead. The sample never appears on the panels.
 - **Display's colors** goes back to the colors the panels use now. **Built-in defaults** goes back to the original green.
-- **Show command-line options** lists the options for the colors in the pickers, for example `--rain-color ff0000`, with a Copy button and the steps to apply them: log in to the Pi, delete any `--...-color` options on the `ExecStart` line of `/etc/systemd/system/falling-code-tracker.service`, add the new ones, then run `sudo systemctl daemon-reload` and `sudo systemctl restart falling-code-tracker`. The page shows only the color options, never the whole service line, which may hold your coordinates.
+- **Show command-line options** shows the two steps to put the colors in the pickers on the panels: the command to log in to the Pi, then one command to run there, with a Copy button, for example `sudo falling-code-tracker-colors --reset --rain-color ff0000`. The page shows only color options, never the whole service line, which may hold your coordinates.
+
+**Applying colors with `falling-code-tracker-colors`.** `sudo make install` also installs this script. It changes only the color options on the `ExecStart` line of `/etc/systemd/system/falling-code-tracker.service`, keeps a copy of the old file as `falling-code-tracker.service.colors-bak`, reloads systemd, and restarts the service if it's running.
+
+```bash
+# Change just these colors
+sudo falling-code-tracker-colors --rain-color ff0000 --title-color ffffff
+# Only these colors; the rest go back to built-in
+sudo falling-code-tracker-colors --reset --rain-color ff0000 --title-color ffffff
+# Back to the built-in colors
+sudo falling-code-tracker-colors --reset
+# Print the color options in use
+falling-code-tracker-colors --show
+```
+
+**Login command on the page.** The steps show `ssh <your-user>@<address>` by default. Pass `--web-ssh-command` to show your own, for example `--web-ssh-command "ssh -i ~/.ssh/id_ed25519 pi@mypi.local"`. Keep a personal login in the installed service file only, not in a public repo. In a systemd `ExecStart` line, write `$` as `$$` and `\` as `\\`, or systemd changes them before the program sees them.
 
 **For your own viewer.** The server only answers GET requests:
 
@@ -251,6 +267,8 @@ The tracker keeps a copy of each frame as it draws it, so the page shows exactly
 - `GET /settings`: the colors in use and the built-in defaults, as JSON.
 
 **Security.** Nothing on the page can change the panels, so there's no login. Anyone who can reach the port can watch, so keep it on your home network and don't forward the port on your router. Pick a port that nothing else uses; port 80 is often taken by another web server, such as lighttpd.
+
+[FallingCodeSim](https://github.com/BobGallardo/FallingCodeSim) has the same preview page, with only the rain color. `src/preview.h`, `src/web.h` and `src/web.cpp` are the same files in both repos; `src/colors.h` holds each app's own colors. The colors scripts are the same apart from their service name and color list. When you change one of the shared files, copy it to the other repo.
 
 ## Run at boot with systemd
 
@@ -303,7 +321,13 @@ sudo systemctl stop falling-code-tracker.service        # panels go dark until s
 sudo systemctl start falling-code-tracker.service
 ```
 
-Change settings, such as the radius:
+Change colors (pick them on the [preview page](#live-preview-in-a-browser) first if you like):
+
+```bash
+sudo falling-code-tracker-colors --rain-color ff0000
+```
+
+Change other settings, such as the radius:
 
 ```bash
 sudo nano /etc/systemd/system/falling-code-tracker.service   # edit the ExecStart line
@@ -346,7 +370,7 @@ sudo make install
 sudo systemctl start falling-code-tracker.service
 ```
 
-`sudo make install` only replaces the program and fonts. Your installed service file and its settings are left alone.
+`sudo make install` only replaces the program, the fonts and the `falling-code-tracker-colors` script. Your installed service file and its settings are left alone.
 
 ## Testing without the panels
 
@@ -389,9 +413,10 @@ src/main.cpp                  Display, falling code, plane screen, options
 src/adsb.cpp, src/adsb.h      HTTP download and aircraft.json parsing
 src/selector.h                Decides when to show planes and which one
 src/json.h                    Small built-in JSON parser
-src/colors.h                  Color settings shared by the options and the page
-src/preview.h                 Keeps a copy of each frame for the preview page
-src/web.cpp, src/web.h        Built-in web server for the preview page
+src/colors.h                  This app's colors: the options, the page and the preview roles
+src/preview.h                 Keeps a copy of each frame for the preview page (same in FallingCodeSim)
+src/web.cpp, src/web.h        Built-in web server for the preview page (same in FallingCodeSim)
+scripts/falling-code-tracker-colors  Sets colors in the installed service (installed by make install)
 tools/adsb-check.cpp          Feed checker (no panels needed)
 tools/selector-test.cpp       Simulated test of the plane switching
 fonts/                        BDF fonts used on the plane screen

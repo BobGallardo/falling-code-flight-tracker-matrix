@@ -5,6 +5,9 @@
 // the color, the copy remembers which part of the screen drew each pixel (rain, callsign,
 // ...) and how bright it was, so the page can show the same frame with other colors before
 // anyone changes the real display.
+//
+// This file, web.h and web.cpp are the same in FallingCodeSim and the flight tracker;
+// colors.h holds each app's own colors and roles.
 #pragma once
 
 #include "canvas.h"
@@ -14,9 +17,6 @@
 #include <cstdint>
 #include <mutex>
 #include <vector>
-
-// Which color setting a pixel came from: 0 = off, then one per entry in colorFields().
-enum Role : uint8_t { kRoleOff = 0, kRoleRain, kRoleTitle, kRoleInfo, kRoleLabel, kRoleValue, kRoleDivider };
 
 class MirrorCanvas : public rgb_matrix::Canvas {
 public:

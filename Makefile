@@ -29,6 +29,7 @@ test: selector-test
 
 install: falling-code-tracker
 	install -m 755 falling-code-tracker $(PREFIX)/bin/falling-code-tracker
+	install -m 755 scripts/falling-code-tracker-colors $(PREFIX)/bin/falling-code-tracker-colors
 	install -d $(FONT_DIR)
 	install -m 644 fonts/*.bdf $(FONT_DIR)
 

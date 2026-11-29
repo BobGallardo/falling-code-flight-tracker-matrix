@@ -41,6 +41,10 @@ struct Colors {
     Rgb divider{0, 70, 0};        // Line under the callsign
 };
 
+// Which color setting a pixel came from, for the preview page: 0 = off, then one per entry
+// in colorFields(), in the same order.
+enum Role : uint8_t { kRoleOff = 0, kRoleRain, kRoleTitle, kRoleInfo, kRoleLabel, kRoleValue, kRoleDivider };
+
 // One entry per color, used for the command line, the web page and the JSON.
 struct ColorField {
     const char *key;         // Name on the web page and in JSON, e.g. "rain"
