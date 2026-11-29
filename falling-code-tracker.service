@@ -7,7 +7,7 @@ Conflicts=falling-code.service
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/falling-code-tracker --web-port 8080 --web-password-file /etc/falling-code-tracker/web-password --chained-matrix 2 --max-chars 150 --speed 3 --speed-variance 50 --speed-effect 100 --tail-length 25 --tail-length-variance 80 --tail-length-effect 100 --adsb-url http://YOUR-ADSB-HOST/data/aircraft.json --radius 2
+ExecStart=/usr/local/bin/falling-code-tracker --web-port 8080 --chained-matrix 2 --max-chars 150 --speed 3 --speed-variance 50 --speed-effect 100 --tail-length 25 --tail-length-variance 80 --tail-length-effect 100 --adsb-url http://YOUR-ADSB-HOST/data/aircraft.json --radius 2
 User=root
 WorkingDirectory=/usr/local/bin
 Restart=always

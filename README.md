@@ -151,7 +151,6 @@ The display fills every panel. `--width` and `--height` describe one panel; `--c
 | `--value-color [hex]` | 78ff78 | Values after the labels |
 | `--divider-color [hex]` | 004600 | Line under the callsign |
 | `--web-port [port]` | 0 | Serve a live copy of the display on this port (see [Live preview](#live-preview-in-a-browser)); 0 turns it off |
-| `--web-password-file [path]` | none | File with the password for making changes on the preview page; without it the page is view only |
 | `--help` | | Show the options and exit |
 
 Colors are 6 hex digits, `RRGGBB`, with or without a leading `#`. The defaults are the original green look.
@@ -237,37 +236,21 @@ Add `--web-port 8080` and the tracker serves a live copy of the panels at `http:
 sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://192.168.1.10/data/aircraft.json --web-port 8080
 ```
 
-- The tracker keeps a copy of each frame as it draws it, so the page shows exactly what the program sends to the panels, at the panels' full resolution. A screen shows colors a little differently from LEDs, so judge final colors on the panels.
+The tracker keeps a copy of each frame as it draws it, so the page shows exactly what the program sends to the panels, at the panels' full resolution. A screen shows colors a little differently from LEDs, so judge final colors on the panels.
 
-**Changing colors live.** Under the preview there's a color picker and a hex box for each color. Changing them needs the password (see below). After you unlock the page, a change shows on the panels right away, with no restart. Other open copies of the page catch up within a few seconds.
+**Trying colors.** Under the preview there's a color picker and a hex box for each color. Picking a color changes only the preview in your browser, never the panels. The preview gets a yellow border while it shows your draft colors.
 
-- **Show test plane (20 s)** puts a made-up plane (TEST123) on the panels, so you can try the plane-screen colors when nothing is overhead.
-- **Reset to startup colors** goes back to the colors the tracker started with. **Built-in defaults** goes back to the original green.
-- Changes last until the tracker restarts. To keep them, press **Show command-line options**. The page lists the matching options, for example `--rain-color ff0000`, and the steps: log in to the Pi, delete any `--...-color` options on the `ExecStart` line of `/etc/systemd/system/falling-code-tracker.service`, add the new ones, then run `sudo systemctl daemon-reload` and `sudo systemctl restart falling-code-tracker`. The page shows only the color options, never the whole service line, which may hold your coordinates.
-- `GET /settings` returns the colors as JSON. After `POST /login` with `password=...`, `POST /settings` with a form body like `rain=ff0000` changes them. POST requests need the header `X-Preview: 1`.
+- **Live display / Sample plane screen** switches the preview between the real display and a made-up plane (TEST123) drawn off-screen, so you can try the plane-screen colors when nothing is overhead. The sample never appears on the panels.
+- **Display's colors** goes back to the colors the panels use now. **Built-in defaults** goes back to the original green.
+- **Show command-line options** lists the options for the colors in the pickers, for example `--rain-color ff0000`, with a Copy button and the steps to apply them: log in to the Pi, delete any `--...-color` options on the `ExecStart` line of `/etc/systemd/system/falling-code-tracker.service`, add the new ones, then run `sudo systemctl daemon-reload` and `sudo systemctl restart falling-code-tracker`. The page shows only the color options, never the whole service line, which may hold your coordinates.
 
-**Password for changes.** Anyone on the network can watch, but changing colors or showing the test plane needs a password. Without `--web-password-file`, the page is view only.
+**For your own viewer.** The server only answers GET requests:
 
-1. Create the password file, readable by root only. The command asks for the password without showing it. It must be at least 8 characters:
+- `GET /frame`: the latest frame as raw bytes. Width and height as 2-byte little-endian numbers, then one R, G, B byte per pixel, row by row.
+- `GET /layers`: the same frame in a form you can recolor. Width and height, then the 6 colors the frame was drawn with (3 bytes each, in the order rain, title, info, label, value, divider), then 2 bytes per pixel: which color it uses (0 = off, 1-6) and its brightness (0-255). A pixel's color is `color * brightness / 255`. Add `?view=sample` for the sample plane screen.
+- `GET /settings`: the colors in use and the built-in defaults, as JSON.
 
-   ```bash
-   sudo install -d -m 700 /etc/falling-code-tracker
-   sudo bash -c 'umask 077; read -r -s -p "New preview password: " p; echo; printf "%s\n" "$p" > /etc/falling-code-tracker/web-password'
-   ```
-
-2. Add `--web-password-file /etc/falling-code-tracker/web-password` to the `ExecStart` line, then reload and restart the service.
-
-Run step 1 again to change the password. It takes effect after a restart, which also logs everyone out.
-
-How the login works:
-
-- The tracker reads the file while it still runs as root, before the LED library drops to the `daemon` user, so the file can stay `chmod 600`. It warns if other users can read it.
-- The right password gives the browser a random session cookie (`HttpOnly`, `SameSite=Strict`) that lasts 12 hours, or until **Lock** or a restart.
-- After 5 wrong passwords in a row, logins pause for a minute.
-- The page uses plain HTTP, so the password crosses your network unencrypted when you log in. That's fine for a home network. Don't expose the port to the internet.
-- `GET /frame` returns the latest frame as raw bytes: width and height as 2-byte little-endian numbers, then one R, G, B byte per pixel, row by row. Use it if you want to build your own viewer.
-- Viewing needs no login. Anyone who can reach the port can watch, so keep it on your home network and don't forward the port on your router.
-- Pick a port that nothing else uses. Port 80 is often taken by another web server, such as lighttpd.
+**Security.** Nothing on the page can change the panels, so there's no login. Anyone who can reach the port can watch, so keep it on your home network and don't forward the port on your router. Pick a port that nothing else uses; port 80 is often taken by another web server, such as lighttpd.
 
 ## Run at boot with systemd
 

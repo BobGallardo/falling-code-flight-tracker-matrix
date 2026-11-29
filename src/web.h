@@ -1,4 +1,5 @@
-// Small built-in web server for the live preview page.
+// Small built-in web server for the live preview page. It only shows the display; nothing
+// on the page can change the panels.
 #pragma once
 
 #include "colors.h"
@@ -7,23 +8,21 @@
 #include <atomic>
 
 struct WebContext {
-    FrameStore &frames;                 // Latest frame, for the preview
-    ColorStore &colors;                 // Colors in use; the page can change them
-    std::atomic<bool> &testPlaneWanted; // Set when the page asks for the test plane screen
-    const std::atomic<bool> &running;   // The server stops when this turns false
-    std::string password;               // Needed to make changes; empty = view only
+    FrameStore &frames;                     // Latest frame, for the preview
+    FrameStore &sampleFrames;               // Latest off-screen sample plane screen
+    std::atomic<double> &sampleWantedUntil; // The drawing loop renders samples until this time
+    bool canSample;                         // Fonts loaded, so samples can be drawn
+    const Colors &colors;                   // Colors from the command line
+    const std::atomic<bool> &running;       // The server stops when this turns false
 };
 
 // Serves the preview on the given port until ctx.running turns false. Blocks, so run it on
-// its own thread. Returns false if the port could not be opened.
-//   GET  /            the preview page
-//   GET  /frame       the latest frame: 2-byte width, 2-byte height (little-endian), then RGB bytes
-//   GET  /settings    the colors as JSON (current, startup and built-in defaults)
-//   POST /login       password=... ; on success sets a session cookie
-//   POST /logout      ends the session
-//   POST /settings    change colors, form-encoded, e.g. rain=ff0000&title=ffffff (needs a login)
-//   POST /test-plane  show a sample plane screen for a short while (needs a login)
-// Viewing needs no password. Changes need a login, and are turned off entirely when no
-// password is set. POST requests must also carry the header "X-Preview: 1", which stops
-// other web sites from sending them through a visitor's browser.
+// its own thread. Returns false if the port could not be opened. Only GET requests:
+//   GET /                the preview page
+//   GET /frame           the latest frame: 2-byte width, 2-byte height (little-endian), then RGB bytes
+//   GET /layers          the latest frame for recoloring: width, height, the 6 colors it was drawn
+//                        with (3 bytes each, in colorFields() order), then a role byte and a level
+//                        byte per pixel. The pixel's color is colors[role - 1] * level / 255; role 0 is off.
+//   GET /layers?view=sample  the same for an off-screen sample plane screen (never on the panels)
+//   GET /settings        the colors as JSON (in use and built-in defaults)
 bool runWebServer(int port, WebContext ctx);

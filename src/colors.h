@@ -1,10 +1,10 @@
-// Display colors: set on the command line and changeable live from the preview page.
+// Display colors, set on the command line. The preview page can try others without changing the panels.
 #pragma once
 
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <mutex>
 #include <string>
 
 struct Rgb {
@@ -61,22 +61,3 @@ inline const ColorField *colorFields(int &count) {
     count = sizeof(fields) / sizeof(fields[0]);
     return fields;
 }
-
-// The colors in use, shared between the drawing loop and the web server.
-class ColorStore {
-public:
-    Colors get() {
-        std::lock_guard<std::mutex> g(lock_);
-        return colors_;
-    }
-    void set(const Colors &c) {
-        std::lock_guard<std::mutex> g(lock_);
-        colors_ = c;
-    }
-    // The colors given at startup; "Reset" on the web page goes back to these.
-    Colors startup;
-
-private:
-    std::mutex lock_;
-    Colors colors_;
-};

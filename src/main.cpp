@@ -56,10 +56,7 @@ double planeCycleSec = 6.0;      // With several planes overhead, show each for 
 int rainBrightness = 20;         // Brightness percent of the falling code behind plane details; 0 = off
 std::string fontDir;             // Folder with the .bdf fonts
 int webPort = 0;                 // Port for the live preview web page; 0 = off
-std::string webPasswordFile;     // File holding the password for changes from the page
-std::string webPassword;         // Read from webPasswordFile; empty = page is view only
 Colors startColors;              // Colors from the command line (defaults are the original look)
-const double testPlaneSec = 20;  // How long the preview page's test plane stays on screen
 
 int canvasWidth = 0;             // Full display size, read from the library after setup
 int canvasHeight = 0;
@@ -111,10 +108,9 @@ void printHelp() {
               << "  --value-color [hex]             Values after the labels (default: 78ff78)\n"
               << "  --divider-color [hex]           Line under the callsign (default: 004600)\n"
               << "Preview:\n"
-              << "  --web-port [port]               Serve a live copy of the display, with live color controls,\n"
+              << "  --web-port [port]               Serve a live copy of the display, where colors can be tried,\n"
               << "                                  at http://<pi>:<port>/ (default: 0 = off)\n"
-              << "  --web-password-file [path]      File with the password for making changes on the page; without\n"
-              << "                                  it the page is view only. Keep it readable by root only.\n"
+
               << "  --help                          Display this help and exit\n"
               << "Panel layout:\n"
               << "  Any --led-* option is passed to the rpi-rgb-led-matrix library. Use\n"
@@ -137,30 +133,6 @@ static bool parseColorOption(const char *option, const char *value) {
         return true;
     }
     return false;
-}
-
-// Reads the preview page password. Runs before the LED library drops root, so the file can
-// (and should) be readable by root only. Returns "" if there is no usable password.
-static std::string readPasswordFile(const std::string &path) {
-    struct stat st;
-    if (stat(path.c_str(), &st) != 0) {
-        std::cerr << "Can't read --web-password-file " << path << ": " << strerror(errno) << std::endl;
-        return "";
-    }
-    if (st.st_mode & 077)
-        std::cerr << "Warning: " << path << " can be read by other users. Fix with: sudo chmod 600 " << path << std::endl;
-    std::ifstream in(path);
-    std::string line;
-    if (!in || !std::getline(in, line)) {
-        std::cerr << "Can't read --web-password-file " << path << std::endl;
-        return "";
-    }
-    while (!line.empty() && isspace(static_cast<unsigned char>(line.back()))) line.pop_back();
-    if (line.size() < 8) {
-        std::cerr << "The password in " << path << " is shorter than 8 characters; changes from the page stay off." << std::endl;
-        return "";
-    }
-    return line;
 }
 
 void parseArguments(int argc, char **argv) {
@@ -191,7 +163,6 @@ void parseArguments(int argc, char **argv) {
         else if (strcmp(a, "--rain-brightness") == 0 && hasValue) rainBrightness = atoi(argv[++i]);
         else if (strcmp(a, "--font-dir") == 0 && hasValue) fontDir = argv[++i];
         else if (strcmp(a, "--web-port") == 0 && hasValue) webPort = atoi(argv[++i]);
-        else if (strcmp(a, "--web-password-file") == 0 && hasValue) webPasswordFile = argv[++i];
         else if (strncmp(a, "--led-", 6) == 0) continue; // Handled by the LED library
         else if (parseColorOption(a, hasValue ? argv[i + 1] : nullptr)) ++i;
         else std::cerr << "Unknown option or missing value for: " << a << std::endl;
@@ -208,7 +179,6 @@ void parseArguments(int argc, char **argv) {
     if (planeCycleSec < 1) planeCycleSec = 1;
     if (rainBrightness < 0) rainBrightness = 0;
     if (rainBrightness > 100) rainBrightness = 100;
-    if (!webPasswordFile.empty()) webPassword = readPasswordFile(webPasswordFile);
     if (webPort < 0 || webPort > 65535) {
         std::cerr << "--web-port must be 1-65535; preview turned off." << std::endl;
         webPort = 0;
@@ -238,20 +208,27 @@ void initCharacters() {
     }
 }
 
-// Moves the characters and draws them at the given brightness (0-100 percent).
-void updateAndDrawCharacters(rgb_matrix::Canvas *canvas, const Rgb &color, int brightnessPercent) {
+void moveCharacters() {
     for (auto &character : characters) {
         character.y += character.fallSpeed;
         if (character.y - character.tailLength > canvasHeight) {
             character.y = -character.tailLength;
             character.x = rand() % canvasWidth;
         }
-        if (brightnessPercent <= 0) continue;
+    }
+}
+
+// Draws the characters where they are, at the given brightness (0-100 percent).
+void drawCharacters(rgb_matrix::Canvas *canvas, const Rgb &color, int brightnessPercent) {
+    if (brightnessPercent <= 0) return;
+    MirrorCanvas *mirror = dynamic_cast<MirrorCanvas *>(canvas);
+    for (const auto &character : characters) {
         for (int j = 0; j < character.tailLength; ++j) {
             int tailY = character.y - j;
             if (tailY < 0 || tailY >= canvasHeight) continue;
             int intensity = (255 * (character.tailLength - j)) / character.tailLength;
             intensity = intensity * brightnessPercent / 100;
+            if (mirror) mirror->mark(kRoleRain, static_cast<uint8_t>(intensity));
             canvas->SetPixel(character.x, tailY, color.r * intensity / 255, color.g * intensity / 255,
                              color.b * intensity / 255);
         }
@@ -358,16 +335,25 @@ static std::string withCommas(int n) {
 }
 
 // Draws "LABEL value" with the label dimmer than the value. Returns the x after the text.
-static int drawText(rgb_matrix::Canvas *c, const rgb_matrix::Font *f, int x, int y, const Rgb &color,
-                    const char *text) {
+// The color setting for a role, e.g. colors.title for kRoleTitle.
+static const Rgb &colorFor(const Colors &colors, Role role) {
+    int n;
+    const ColorField *fields = colorFields(n);
+    return colors.*(fields[role - 1].member);
+}
+
+static int drawText(rgb_matrix::Canvas *c, const rgb_matrix::Font *f, int x, int y, const Colors &colors,
+                    Role role, const char *text) {
+    const Rgb &color = colorFor(colors, role);
+    markRole(c, role);
     return rgb_matrix::DrawText(c, *f, x, y, rgb_matrix::Color(color.r, color.g, color.b), nullptr, text, 0);
 }
 
 static int drawField(rgb_matrix::Canvas *c, const rgb_matrix::Font *f, const Colors &colors, int x, int y,
                      const char *label, const std::string &value) {
-    x += drawText(c, f, x, y, colors.label, label);
-    x += drawText(c, f, x, y, colors.label, " ");
-    x += drawText(c, f, x, y, colors.value, value.c_str());
+    x += drawText(c, f, x, y, colors, kRoleLabel, label);
+    x += drawText(c, f, x, y, colors, kRoleLabel, " ");
+    x += drawText(c, f, x, y, colors, kRoleValue, value.c_str());
     return x;
 }
 
@@ -380,7 +366,7 @@ void drawPlane(rgb_matrix::Canvas *c, const Fonts &fonts, const Colors &colors, 
     const int left = 1;
 
     // Callsign, then type and registration if the feed has them.
-    int x = left + drawText(c, fonts.title, left, titleBase, colors.title, p.label().c_str());
+    int x = left + drawText(c, fonts.title, left, titleBase, colors, kRoleTitle, p.label().c_str());
     std::string extra = p.type;
     if (!p.registration.empty() && p.registration != p.label())
         extra += (extra.empty() ? "" : " ") + p.registration;
@@ -392,15 +378,16 @@ void drawPlane(rgb_matrix::Canvas *c, const Fonts &fonts, const Colors &colors, 
         std::string pos = std::to_string(index + 1) + "/" + std::to_string(count);
         int w = static_cast<int>(pos.size()) * charW;
         if (x + 4 + w <= canvasWidth) {
-            drawText(c, fonts.info, canvasWidth - w - 1, titleBase, colors.label, pos.c_str());
+            drawText(c, fonts.info, canvasWidth - w - 1, titleBase, colors, kRoleLabel, pos.c_str());
             rightEdge = canvasWidth - w - 4;
         }
     }
     // Small text sits on the callsign's baseline, only if it fits.
     if (!extra.empty() && x + 4 + static_cast<int>(extra.size()) * charW <= rightEdge)
-        drawText(c, fonts.info, x + 4, titleBase, colors.info, extra.c_str());
+        drawText(c, fonts.info, x + 4, titleBase, colors, kRoleInfo, extra.c_str());
 
     int dividerY = titleHeight - 1;
+    markRole(c, kRoleDivider);
     rgb_matrix::DrawLine(c, 0, dividerY, canvasWidth - 1, dividerY, rgb_matrix::Color(colors.divider.r, colors.divider.g, colors.divider.b));
 
     int lineY = dividerY + 2 + infoBase;
@@ -426,7 +413,7 @@ void drawPlane(rgb_matrix::Canvas *c, const Fonts &fonts, const Colors &colors, 
     drawField(c, fonts.info, colors, left, lineY, "DST", buf);
 }
 
-// A made-up plane that uses every color, for trying colors from the preview page.
+// A made-up plane that uses every color, for the preview page's sample plane screen.
 static const Plane &testPlane() {
     static Plane p = [] {
         Plane t;
@@ -490,14 +477,14 @@ int main(int argc, char **argv) {
     // Live preview: draw through a mirror that keeps a copy of each frame for the web page.
     MirrorCanvas mirror(canvasWidth, canvasHeight);
     FrameStore frames;
-    ColorStore colorStore;
-    colorStore.startup = startColors;
-    colorStore.set(startColors);
-    std::atomic<bool> testPlaneWanted(false);
-    double testPlaneUntil = 0;
+    // A sample plane screen drawn off-screen (never on the panels) while the page asks for it,
+    // so colors can be tried on the plane screen with nothing overhead.
+    MirrorCanvas sampleMirror(canvasWidth, canvasHeight);
+    FrameStore sampleFrames;
+    std::atomic<double> sampleWantedUntil(0);
     std::thread webThread;
     if (webPort > 0)
-        webThread = std::thread([&] { runWebServer(webPort, WebContext{frames, colorStore, testPlaneWanted, running, webPassword}); });
+        webThread = std::thread([&] { runWebServer(webPort, WebContext{frames, sampleFrames, sampleWantedUntil, haveFonts, startColors, running}); });
 
     PlaneSelector selector;
     selector.minPlaneTimeSec = minPlaneTimeSec;
@@ -528,28 +515,22 @@ int main(int argc, char **argv) {
         mirror.setTarget(panel);
         rgb_matrix::Canvas *draw = webPort > 0 ? static_cast<rgb_matrix::Canvas *>(&mirror) : panel;
 
-        if (testPlaneWanted.exchange(false)) {
-            if (haveFonts) {
-                testPlaneUntil = now + testPlaneSec;
-                std::cerr << "Showing the test plane from the preview page" << std::endl;
-            } else {
-                std::cerr << "Can't show the test plane: fonts didn't load" << std::endl;
-            }
-        }
-        bool testing = now < testPlaneUntil;
-
-        const Colors colors = colorStore.get();
+        const Colors &colors = startColors;
+        moveCharacters();
         draw->Clear();
-        if (testing) {
-            updateAndDrawCharacters(draw, colors.rain, rainBrightness);
-            drawPlane(draw, fonts, colors, testPlane(), 0, 2);
-        } else if (selector.active()) {
-            updateAndDrawCharacters(draw, colors.rain, rainBrightness);
+        if (selector.active()) {
+            drawCharacters(draw, colors.rain, rainBrightness);
             drawPlane(draw, fonts, colors, selector.current(), selector.index(), selector.count());
         } else {
-            updateAndDrawCharacters(draw, colors.rain, 100);
+            drawCharacters(draw, colors.rain, 100);
         }
-        if (webPort > 0) frames.publish(mirror);
+        if (webPort > 0) frames.publish(mirror, colors);
+        if (haveFonts && now < sampleWantedUntil) {
+            sampleMirror.Clear();
+            drawCharacters(&sampleMirror, colors.rain, rainBrightness);
+            drawPlane(&sampleMirror, fonts, colors, testPlane(), 0, 2);
+            sampleFrames.publish(sampleMirror, colors);
+        }
         canvas = led_matrix_swap_on_vsync(matrix, canvas);
         usleep(50000);
     }
