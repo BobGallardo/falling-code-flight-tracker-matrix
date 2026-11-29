@@ -21,10 +21,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <iomanip>
+#include <fstream>
 #include <iostream>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <vector>
@@ -54,6 +56,8 @@ double planeCycleSec = 6.0;      // With several planes overhead, show each for 
 int rainBrightness = 20;         // Brightness percent of the falling code behind plane details; 0 = off
 std::string fontDir;             // Folder with the .bdf fonts
 int webPort = 0;                 // Port for the live preview web page; 0 = off
+std::string webPasswordFile;     // File holding the password for changes from the page
+std::string webPassword;         // Read from webPasswordFile; empty = page is view only
 Colors startColors;              // Colors from the command line (defaults are the original look)
 const double testPlaneSec = 20;  // How long the preview page's test plane stays on screen
 
@@ -109,6 +113,8 @@ void printHelp() {
               << "Preview:\n"
               << "  --web-port [port]               Serve a live copy of the display, with live color controls,\n"
               << "                                  at http://<pi>:<port>/ (default: 0 = off)\n"
+              << "  --web-password-file [path]      File with the password for making changes on the page; without\n"
+              << "                                  it the page is view only. Keep it readable by root only.\n"
               << "  --help                          Display this help and exit\n"
               << "Panel layout:\n"
               << "  Any --led-* option is passed to the rpi-rgb-led-matrix library. Use\n"
@@ -131,6 +137,30 @@ static bool parseColorOption(const char *option, const char *value) {
         return true;
     }
     return false;
+}
+
+// Reads the preview page password. Runs before the LED library drops root, so the file can
+// (and should) be readable by root only. Returns "" if there is no usable password.
+static std::string readPasswordFile(const std::string &path) {
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) {
+        std::cerr << "Can't read --web-password-file " << path << ": " << strerror(errno) << std::endl;
+        return "";
+    }
+    if (st.st_mode & 077)
+        std::cerr << "Warning: " << path << " can be read by other users. Fix with: sudo chmod 600 " << path << std::endl;
+    std::ifstream in(path);
+    std::string line;
+    if (!in || !std::getline(in, line)) {
+        std::cerr << "Can't read --web-password-file " << path << std::endl;
+        return "";
+    }
+    while (!line.empty() && isspace(static_cast<unsigned char>(line.back()))) line.pop_back();
+    if (line.size() < 8) {
+        std::cerr << "The password in " << path << " is shorter than 8 characters; changes from the page stay off." << std::endl;
+        return "";
+    }
+    return line;
 }
 
 void parseArguments(int argc, char **argv) {
@@ -161,6 +191,7 @@ void parseArguments(int argc, char **argv) {
         else if (strcmp(a, "--rain-brightness") == 0 && hasValue) rainBrightness = atoi(argv[++i]);
         else if (strcmp(a, "--font-dir") == 0 && hasValue) fontDir = argv[++i];
         else if (strcmp(a, "--web-port") == 0 && hasValue) webPort = atoi(argv[++i]);
+        else if (strcmp(a, "--web-password-file") == 0 && hasValue) webPasswordFile = argv[++i];
         else if (strncmp(a, "--led-", 6) == 0) continue; // Handled by the LED library
         else if (parseColorOption(a, hasValue ? argv[i + 1] : nullptr)) ++i;
         else std::cerr << "Unknown option or missing value for: " << a << std::endl;
@@ -177,6 +208,7 @@ void parseArguments(int argc, char **argv) {
     if (planeCycleSec < 1) planeCycleSec = 1;
     if (rainBrightness < 0) rainBrightness = 0;
     if (rainBrightness > 100) rainBrightness = 100;
+    if (!webPasswordFile.empty()) webPassword = readPasswordFile(webPasswordFile);
     if (webPort < 0 || webPort > 65535) {
         std::cerr << "--web-port must be 1-65535; preview turned off." << std::endl;
         webPort = 0;
@@ -465,7 +497,7 @@ int main(int argc, char **argv) {
     double testPlaneUntil = 0;
     std::thread webThread;
     if (webPort > 0)
-        webThread = std::thread([&] { runWebServer(webPort, WebContext{frames, colorStore, testPlaneWanted, running}); });
+        webThread = std::thread([&] { runWebServer(webPort, WebContext{frames, colorStore, testPlaneWanted, running, webPassword}); });
 
     PlaneSelector selector;
     selector.minPlaneTimeSec = minPlaneTimeSec;
