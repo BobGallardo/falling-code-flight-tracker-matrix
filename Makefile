@@ -5,7 +5,7 @@ RGB_LIBDIR = $(RGB_LIB_DISTRIBUTION)/lib
 
 CXX ?= g++
 CXXFLAGS ?= -O3 -Wall -Wextra
-CXXFLAGS += -std=c++17 -Iinclude -Isrc
+CXXFLAGS += -std=c++17 -Iinclude -Isrc -isystem $(RGB_LIB_DISTRIBUTION)/include
 LDLIBS = -L$(RGB_LIBDIR) -lrgbmatrix -lrt -lm -lpthread
 
 PREFIX ?= /usr/local
@@ -13,8 +13,8 @@ FONT_DIR = $(PREFIX)/share/falling-code-tracker/fonts
 
 all: falling-code-tracker adsb-check
 
-falling-code-tracker: src/main.cpp src/adsb.cpp src/adsb.h src/json.h src/selector.h
-	$(CXX) $(CXXFLAGS) src/main.cpp src/adsb.cpp -o $@ $(LDLIBS)
+falling-code-tracker: src/main.cpp src/adsb.cpp src/web.cpp src/adsb.h src/json.h src/selector.h src/preview.h src/web.h
+	$(CXX) $(CXXFLAGS) src/main.cpp src/adsb.cpp src/web.cpp -o $@ $(LDLIBS)
 
 # Hardware-free tool that prints what the tracker sees in the feed.
 adsb-check: tools/adsb-check.cpp src/adsb.cpp src/adsb.h src/json.h

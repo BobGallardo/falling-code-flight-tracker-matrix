@@ -12,6 +12,7 @@ It builds on [FallingCodeSim](https://github.com/BobGallardo/FallingCodeSim) and
 - [Quick start](#quick-start)
 - [Options](#options)
 - [Examples](#examples)
+- [Live preview in a browser](#live-preview-in-a-browser)
 - [Run at boot with systemd](#run-at-boot-with-systemd)
 - [Everyday commands](#everyday-commands)
 - [Updating](#updating)
@@ -66,7 +67,7 @@ On a single 64×64 panel, the same information appears in a smaller font. Missin
 
 - The [rpi-rgb-led-matrix](https://github.com/hzeller/rpi-rgb-led-matrix) library built in `~/rpi-rgb-led-matrix`. Adafruit's RGB Matrix Bonnet installer sets this up. If it's somewhere else, pass `RGB_LIB_DISTRIBUTION=/path/to/rpi-rgb-led-matrix` to `make`.
 - `g++` and `make` (`sudo apt install build-essential`)
-- No other libraries: HTTP and JSON handling are built in.
+- No other libraries: HTTP, JSON and the preview web server are built in.
 
 **An ADS-B feed on your network**
 
@@ -143,6 +144,7 @@ The display fills every panel. `--width` and `--height` describe one panel; `--c
 | `--plane-cycle [seconds]` | 6 | Time per plane when several are overhead |
 | `--rain-brightness [percent]` | 20 | Falling code brightness behind plane details; 0 turns it off |
 | `--font-dir [path]` | see below | Folder with `9x18B.bdf`, `6x10.bdf` and `4x6.bdf` |
+| `--web-port [port]` | 0 | Serve a live copy of the display on this port (see [Live preview](#live-preview-in-a-browser)); 0 turns it off |
 | `--help` | | Show the options and exit |
 
 Fonts are looked for in `--font-dir`, then `fonts/` next to the program, then `fonts/` in the current folder, then `/usr/local/share/falling-code-tracker/fonts` (where `sudo make install` puts them).
@@ -217,6 +219,19 @@ Falling code only, with no feed:
 ```bash
 sudo ./falling-code-tracker --chained-matrix 2
 ```
+
+## Live preview in a browser
+
+Add `--web-port 8080` and the tracker serves a live copy of the panels at `http://<pi-address>:8080/`. Open it on any phone or computer on the same network. The page draws every pixel as a round LED, refreshes about 20 times a second, and shows whether it is connected.
+
+```bash
+sudo ./falling-code-tracker --chained-matrix 2 --adsb-url http://192.168.1.10/data/aircraft.json --web-port 8080
+```
+
+- The tracker keeps a copy of each frame as it draws it, so the page shows exactly what the program sends to the panels, at the panels' full resolution.
+- `GET /frame` returns the latest frame as raw bytes: width and height as 2-byte little-endian numbers, then one R, G, B byte per pixel, row by row. Use it if you want to build your own viewer.
+- The page is read-only and has no login. Anyone who can reach the port can watch, so keep it on your home network and don't forward the port on your router.
+- Pick a port that nothing else uses. Port 80 is often taken by another web server, such as lighttpd.
 
 ## Run at boot with systemd
 
@@ -355,6 +370,8 @@ src/main.cpp                  Display, falling code, plane screen, options
 src/adsb.cpp, src/adsb.h      HTTP download and aircraft.json parsing
 src/selector.h                Decides when to show planes and which one
 src/json.h                    Small built-in JSON parser
+src/preview.h                 Keeps a copy of each frame for the preview page
+src/web.cpp, src/web.h        Built-in web server for the preview page
 tools/adsb-check.cpp          Feed checker (no panels needed)
 tools/selector-test.cpp       Simulated test of the plane switching
 fonts/                        BDF fonts used on the plane screen
